@@ -77,5 +77,30 @@ $`Q(s_t, a_t) = r_t + \gamma V(s_{t + 1})`$ 因此更新公式： $`Q_{new}(s_t,
 ### Actor-critic算法：
 Actor-critic算法综合了策略梯度和DQN算法，策略和价值函数都是由神经网络输出，但它的本质还是基于策略的方法。由公式 $`\nabla J(\theta) \propto - \sum _s \mu(s)\sum _a (Q^{\pi _{\theta}}(s,a) - b(s))\nabla \pi (a|s,\theta)`$ 可以将 $`Q^{\pi _{\theta}}(s,a) - b(s)`$ 变为 $`r_t + \gamma V^{\pi _{\theta}}(s_{t+1})-V^{\pi _{\theta}}(s_{t})`$ 也就是时序差分的形式，因此我们需要价值函数来更新策略。因此两个网络的损失函数已经得出：
 - 策略网络：$`J(\theta)=-E_{\pi _{\theta}}[(r_t + \gamma V^{\pi _{\theta}}(s_{t+1})-V^{\pi _{\theta}}(s_{t})) \nabla _{\theta}log \pi_{\theta}(a|s)]`$
-- 价值网络：$`J(\omega)=\frac{1}{2}(r_t+\gamma V_{\omega}(s_{t+1})-V_{\omega}(s_t))^2`$
+- 价值网络：$`J(\omega)=\frac{1}{2}(r_t+\gamma V_{\omega}(s_{t+1})-V_{\omega}(s_t))^2`$ 注意，与DQN算法不一样的是，在这里预测的是价值函数 $`V^{\pi _{\theta}}(s)`$ 而不是动作价值函数 $`Q^{\pi _{\theta}}(s,a)`$
 
+### TRPO算法
+TRPO算法是Actor-critic算法的一种改进，为了让actor的更新步骤不要太快，错过更优的位置。
+
+令 $`\eta(\pi) = E_{\pi}(\sum_{t=0}^{\infty}{\gamma^t r(s_t)})`$<br> 为策略 $`\pi`$ 的回报函数，那么新的策略 $\tilde \pi$ 的汇报函数可以为 <br>$`\eta(\tilde \pi) = \eta(\pi) + E_{\tilde \pi}(\sum_{t=0}^{\infty}{\gamma^t A_{\pi}(s_t,a_t)})`$<br> 其中 $A_{\pi}(s,a) = Q_{\pi}(s,a)-V_\pi(s)$ 为优势函数。<br>公式也很好理解：新策略的回报为旧策略的回报加上新策略采样上每一步的优势函数。
+
+- 第一个技巧：将公式中期望拆为概率形式：$\eta(\tilde \pi) = \eta(\pi) + \sum_{t=0}^{\infty}\sum_s P(s_t = s|\tilde \pi)\sum_a \tilde\pi(a|s)\gamma^t A_{\pi}(s,a)$<br>
+定义 $\rho_\pi(s) = P(s_0=s)+\gamma P(s_1=s)+\gamma^2P(s_2=s)+\dots$<br>
+则 $\eta(\tilde \pi) = \eta(\pi) + \sum_s \rho_{\tilde\pi}(s)\sum_a \tilde\pi(a|s)A_{\pi}(s,a)$ ，<br>由于在TRPO算法中，策略改变前后变化不大，可以用以下公式近似：<br>
+$L_\pi(\tilde\pi)=\eta(\pi)+\sum_s \rho_{\pi}(s)\sum_a \tilde\pi(a|s)A_{\pi}(s,a)$
+- 第二个技巧：重要性采样，$\sum_a{\tilde\pi(a|s_n)A_\pi(s_n,a)}=E_{a,q}[\frac{\tilde\pi(a|s_n)}{q(a|s_n)}A_\pi(s_n,a)]$<br>
+再令 $q(a|s_n)=\pi(a|s_n)$，$\frac{1}{1-\gamma}E_{s,\rho_\pi}[\dots]=\sum_s\rho_\pi(s)[\dots]$ 因此，回报函数变为：<br>
+$L_\pi(\tilde\pi)=\eta(\pi)+E_{s,\rho_\pi,a,\pi}[\frac{\tilde\pi(a|s_n)}{q(a|s_n)}A_\pi(s_n,a)]$，可以推导 $L_\pi(\tilde\pi),\eta(\tilde\pi)$ 在 $\pi$ 处一阶近似，即![alt text](image.png)
+
+算法另一个重要的点是利用KL散度衡量两个策略之间的距离，即 $D_{KL}(p||q)=\sum_{x\in\Omega}p(x)log\frac{p(x)}{q(x)}$<br>
+可以证明 $\eta(\pi_{new})\geq L_{\pi_{old}}(\pi_{new})-CD_{KL}^{max}(\pi_{old},\pi_{new})$,其中 $C=\frac{4\varepsilon\gamma}{(1-\gamma)^2}$
+因此，优化参数的目标变为：$max_{\theta}[L_{\theta_{old}}(\theta)-CD_{KL}^{max}(\theta_{old},\theta)]$。将惩罚项改为约束项，转化为优化问题忽略与$\theta$无关的量: $$max_{\theta}[J_{\theta_{old}}(\theta)]=E_{s,\rho_\pi,a,\pi}[\frac{\pi_{\theta}(a|s_n)}{\pi_{\theta_{old}}(a|s_n)}A_\pi(s_n,a)]$$
+$$s.t. \bar D_{KL}(\theta_{old},\theta)\leq \delta$$
+对目标函数一阶近似，对约束条件二阶近似，在旧策略处展开<br>
+$J_{\theta_{old}}(\theta)=\nabla J_{\theta_{old}}(\theta)|_{\theta=\theta_{old}}\cdot (\theta-\theta_{old})$<br>
+$\bar D_{KL}(\theta_{old},\theta)=\frac{1}{2}(\theta-\theta_{old})^T\cdot H[\bar D_{KL}(\theta_{old},\theta)]\cdot (\theta-\theta_{old})$<br>
+注意此处 $\theta$ 在 $\theta_{old}$ 处两个函数都是 $0$，因此没有常数项。<br> 因此优化问题近似为 $$max_{\theta}\nabla_{\theta}J_{\theta_{old}(\theta)}\Big|_{\theta=\theta_{old}}\cdot(\theta-\theta_{old})$$
+$$s.t. \frac{1}{2}(\theta-\theta_{old})^T\cdot I(\theta_{old})\cdot (\theta-\theta_{old})\leq\delta$$
+构建拉格朗日函数，$\lambda$ 为拉格朗日乘子
+![alt text](image-1.png)
+搜索防线很简单，只需要将原来的$Q$网络求偏导，再乘$I^{-1}(\theta_{old})$即可。![alt text](image-2.png)求出步长。算法有些小技巧，利用共轭梯度法求方向。
